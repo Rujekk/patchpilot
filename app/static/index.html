@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PatchPilot — Autonomous API &amp; Webhook Incident Self-Healer</title>
+<style>
+  body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;max-width:960px;margin:0 auto;padding:24px;color:#111}
+  h1{font-size:1.6rem} h2{font-size:1.15rem;margin-top:28px}
+  .card{border:1px solid #ddd;border-radius:10px;padding:16px;margin:12px 0}
+  button{padding:10px 16px;border-radius:8px;border:0;background:#111;color:#fff;cursor:pointer;font-size:1rem}
+  button:disabled{background:#999;cursor:not-allowed}
+  select{padding:8px;font-size:1rem}
+  pre{background:#0f172a;color:#e2e8f0;padding:14px;border-radius:8px;overflow:auto;font-size:.85rem;white-space:pre-wrap}
+  .pass{color:#15803d;font-weight:700}.fail{color:#b91c1c;font-weight:700}
+  .muted{color:#555}.bar{height:10px;background:#eee;border-radius:5px}.bar>i{display:block;height:10px;background:#2563eb;border-radius:5px}
+  .step{border-left:3px solid #2563eb;padding:6px 10px;margin:6px 0;background:#f8fafc}
+</style>
+</head>
+<body>
+<h1>🛠️ PatchPilot</h1>
+<p class="muted">Autonomous API &amp; Webhook Incident Self-Healer — detects a provider
+breaking change, reproduces it in a sandbox, drafts a patch with a real LLM,
+verifies it with the real test suite, and ships it with a full audit trail.
+No canned output: Live mode calls Gemini (server key) and is honestly
+disabled when no key is configured.</p>
+
+<div class="card">
+  <h2>1 · Pick an incident</h2>
+  <select id="scenario"></select>
+  <p id="incident" class="muted"></p>
+  <button id="runBtn">▶ Run Live healing</button>
+  <span id="quota" class="muted"></span>
+</div>
+
+<div class="card">
+  <h2>2 · Pipeline timeline</h2>
+  <div id="state" class="muted">No run yet.</div>
+  <div id="timeline"></div>
+  <p>Confidence: <span id="conf">—</span></p>
+  <div class="bar"><i id="confBar" style="width:0%"></i></div>
+</div>
+
+<div class="card">
+  <h2>3 · Diff &amp; Verification Proof</h2>
+  <p>Tests before patch: <span id="verdictBefore" class="muted">—</span></p>
+  <p>Tests after patch: <span id="verdictAfter" class="muted">—</span></p>
+  <pre id="diff">Run a Live healing to see the exact before/after diff here.</pre>
+  <details><summary>Test output (before)</summary><pre id="testBefore"></pre></details>
+  <details><summary>Test output (after)</summary><pre id="testAfter"></pre></details>
+  <p><a id="auditLink" href="#" style="display:none">Download audit-trail JSON</a></p>
+</div>
+
+<script>
+let scenarios = [];
+async function load() {
+  const h = await (await fetch('/health')).json();
+  document.getElementById('quota').textContent =
+    h.live_configured ? `Live ready · ${h.live_runs_per_hour_per_ip} runs/hour/IP`
+                       : '⚠ Live DISABLED — no LLM_API_KEY on the server';
+  document.getElementById('runBtn').disabled = !h.live_configured;
+  const d = await (await fetch('/scenarios')).json();
+  scenarios = d.scenarios;
+  const sel = document.getElementById('scenario');
+  scenarios.forEach(s => { const o = document.createElement('option'); o.value = s.id; o.textContent = s.title; sel.appendChild(o); });
+  const show = () => { const s = scenarios.find(x => x.id === sel.value); document.getElementById('incident').textContent = s.incident; };
+  sel.onchange = show; show();
+}
+document.getElementById('runBtn').onclick = async () => {
+  const btn = document.getElementById('runBtn'); btn.disabled = true;
+  document.getElementById('state').textContent = 'Running… (real LLM + real pytest in sandbox)';
+  const res = await fetch('/runs', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({scenario_id: document.getElementById('scenario').value})});
+  const r = await res.json();
+  if (!res.ok) { document.getElementById('state').textContent = 'Error: ' + (r.detail || res.status); btn.disabled = false; return; }
+  document.getElementById('state').innerHTML = `State: <b>${r.state}</b> · Verdict: <b class="${r.verdict==='PASS'?'pass':'fail'}">${r.verdict}</b><br>${r.brief||''}`;
+  document.getElementById('conf').textContent = r.confidence == null ? '—' : r.confidence.toFixed(2);
+  document.getElementById('confBar').style.width = ((r.confidence||0)*100) + '%';
+  document.getElementById('timeline').innerHTML = (r.steps||[]).map(s =>
+    `<div class="step"><b>${s.agent}</b> · ${s.tool} — ${s.detail}</div>`).join('');
+  document.getElementById('verdictBefore').textContent = r.test_before.includes('1 failed') || r.test_before.includes('failed') ? 'FAIL (reproduced)' : '—';
+  document.getElementById('verdictAfter').innerHTML = r.verdict === 'PASS' ? '<span class="pass">PASS</span>' : '<span class="fail">FAIL</span>';
+  document.getElementById('diff').textContent = r.diff || '(no diff — run escalated before a patch was applied)';
+  document.getElementById('testBefore').textContent = r.test_before || '';
+  document.getElementById('testAfter').textContent = r.test_after || '';
+  const a = document.getElementById('auditLink'); a.style.display = ''; a.href = '/runs/' + r.run_id;
+  btn.disabled = false;
+};
+load();
+</script>
+</body>
+</html>
