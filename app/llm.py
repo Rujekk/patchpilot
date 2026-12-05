@@ -11,7 +11,7 @@ import os
 
 import httpx
 
-MODEL = "gemini-2.5-flash"
+MODEL = os.environ.get("LLM_MODEL", "gemini-3.5-flash-lite")
 API_URL = ("https://generativelanguage.googleapis.com/v1beta/models/"
            f"{MODEL}:generateContent")
 
